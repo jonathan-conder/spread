@@ -158,6 +158,23 @@ func (p *lxdProvider) Allocate(ctx context.Context, system *System) (Server, err
 		}
 	}
 
+	// The address can be assigned before the LXD VM agent is running and "lxc exec"
+	// depends on the agent.
+	printf("Waiting for lxd instance %s to accept commands...", name)
+	for {
+		err := lxdAgentProbe(ctx, name)
+		if err == nil {
+			break
+		}
+
+		select {
+		case <-retry.C:
+		case <-timeout:
+			s.Discard(ctx)
+			return nil, fmt.Errorf("timeout waiting for lxd instance %s to accept commands: %v", name, err)
+		}
+	}
+
 	err = p.tuneSSH(ctx, name, system)
 	if err != nil {
 		s.Discard(ctx)
@@ -482,6 +499,16 @@ func (p *lxdProvider) serverJSON(name string) (*lxdServerJSON, error) {
 		}
 	}
 	return nil, &lxdNoServerError{name}
+}
+
+var lxdAgentProbe = lxdAgentProbeImpl
+
+func lxdAgentProbeImpl(ctx context.Context, name string) error {
+	output, err := commandContext(ctx, "lxc", "exec", name, "--", "true").CombinedOutput()
+	if err != nil {
+		return outputErr(output, err)
+	}
+	return nil
 }
 
 func (p *lxdProvider) tuneSSH(ctx context.Context, name string, system *System) error {
